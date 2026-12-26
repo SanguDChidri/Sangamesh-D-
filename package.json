@@ -1,0 +1,17 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Krikbuzz Live - Real-time cricket match centre with WebSockets, predictions, chat moderation, and AI commentary.",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "build": "npm --prefix client run build",
+    "start": "node server/index.js",
+    "dev:server": "node --watch server/index.js",
+    "dev:client": "npm --prefix client run dev",
+    "test": "node tests/unit.test.js && node tests/api.test.js && node tests/load.test.js",
+    "test:unit": "node tests/unit.test.js",
+    "test:api": "node tests/api.test.js",
+    "test:load": "node tests/load.test.js"
+  }
+}
