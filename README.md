@@ -58,6 +58,31 @@ Copy `.env.example` to `.env` to enable:
 - `REDIS_URL` for multi-instance WebSocket pub/sub scaling.
 - `JWT_SECRET`, `PORT`, `DB_PATH`, `SIMULATOR_INTERVAL_MS`.
 
+## Feature Status
+
+| Requirement | Status | Notes |
+|-------------|--------|-------|
+| **M1** Auth & roles (`fan` / `admin`) | Done | JWT Bearer auth, `bcryptjs`, public signup forced to `fan`, `/simulate` admin-only |
+| **M2** Live feed & scoreboard | Done | Monotonic `seq`, legal-balls-only overs, CRR/RRR, target, strike rotation |
+| **M3** Realtime WS + reconnect replay | Done | `/ws?matchId=<id>&since=<seq>`, buffered catch-up; 50/50 clients in `32ms` max |
+| **M4** Predictions & leaderboard | Done | Lock on over start, unique per fan/over/cycle, `10`/`3`/`0` scoring |
+| **M5** Fan chat, rate limit & moderation | Done | Realtime WS, `5 msg / 10s` (`429`), AI moderation (`422`) |
+| **M6** AI commentary & Ask the Match | Done | Non-blocking 1-line commentary + strictly grounded Q&A with refusals |
+| **M7** Product quality & UX | Done | 3D Welcome → 3D Login → White/Orange Match Centre, compact Over Explorer, ARIA |
+| **G1** Redis pub/sub WS scaling | Done | Enabled automatically when `REDIS_URL` is configured |
+| **G2** AI innings summary (3 highlights) | Done | Generated & cached when each innings concludes |
+| **Bonus** PWA offline scorecard | Done | `manifest.json` + `sw.js` caching `/api/matches` |
+| **Bonus** Wicket push notifications | Done | Browser Notification toggle in header |
+| **Bonus** Voice "Ask the match" | Done | Web Speech API (`en-IN`) mic button in Ask AI |
+
+## Architecture
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the system diagram, SQLite data model, reconnect catch-up protocol, AI grounding strategy, and 100k-fan scaling trade-offs.
+
+## AI Usage Log
+- **AI coding assistant** used to scaffold and iterate on backend modules (`server/`), React/TypeScript UI (`client/`), automated tests (`tests/`), and documentation (`README.md`, `ARCHITECTURE.md`).
+- **Runtime AI features** (ball commentary, chat moderation, "Ask the Match" Q&A, innings summaries) use Gemini / Groq / OpenRouter when an API key is provided in `.env`, with strict data-grounded deterministic fallbacks so no stats are ever invented.
+- All tests (`unit.test.js`, `api.test.js`, `load.test.js`) and production builds were executed and verified locally.
+
 ## API Contract
 - `GET /api/health` → `{ "status": "ok" }`
 - `POST /api/auth/signup` `{ email, password, name }` → `{ token, user }`

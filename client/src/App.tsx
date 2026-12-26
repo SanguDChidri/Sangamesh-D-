@@ -177,7 +177,9 @@ export default function App() {
     function connect() {
       if (disposed) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(activeMatchId)}&since=${lastSeqRef.current}`;
+      const configuredWs = (import.meta.env.VITE_WS_URL || '').replace(/\/+$/, '');
+      const wsOrigin = configuredWs || `${protocol}//${window.location.host}`;
+      const url = `${wsOrigin}/ws?matchId=${encodeURIComponent(activeMatchId)}&since=${lastSeqRef.current}`;
 
       setWsState(attempt === 0 ? 'connecting' : 'reconnecting');
       const ws = new WebSocket(url);
