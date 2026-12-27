@@ -211,7 +211,8 @@ export default function App() {
     function connect() {
       if (disposed) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const configuredWs = (import.meta.env.VITE_WS_URL || '').replace(/\/+$/, '');
+      const rawWs = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
+      const configuredWs = rawWs.includes('your-backend-name') ? '' : rawWs;
       const wsOrigin = configuredWs || `${protocol}//${window.location.host}`;
       const url = `${wsOrigin}/ws?matchId=${encodeURIComponent(activeMatchId)}&since=${lastSeqRef.current}`;
 
