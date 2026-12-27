@@ -83,6 +83,47 @@ function verifyToken(token) {
   }
 }
 
+// Signed HttpOnly cookie store so newly registered accounts work across
+// different Vercel serverless containers after logout/refresh without losing data.
+function parseCookies(req) {
+  const header = req.headers.cookie || '';
+  const map = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) map[key] = decodeURIComponent(val);
+  }
+  return map;
+}
+
+function readSignedUsers(req) {
+  try {
+    const token = parseCookies(req).kb_users;
+    if (!token) return [];
+    const data = verifyToken(token);
+    return Array.isArray(data?.users) ? data.users : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSignedUsersCookie(res, users) {
+  // Keep latest 10 registered accounts in the signed cookie (well under 4KB limit)
+  const trimmed = users.slice(-10);
+  const header = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = base64url(
+    JSON.stringify({
+      users: trimmed,
+      exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+    })
+  );
+  const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${payload}`).digest('base64url');
+  const cookie = `kb_users=${encodeURIComponent(`${header}.${payload}.${sig}`)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000`;
+  res.setHeader('Set-Cookie', cookie);
+}
+
 function getDb() {
   if (dbInstance) return dbInstance;
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -531,7 +572,14 @@ function getAuthUser(req, db) {
   const payload = verifyToken(header.slice(7).trim());
   if (!payload?.sub) return null;
   const row = db.prepare('SELECT id, email, name, role, created_at FROM users WHERE id = ?').get(payload.sub);
-  return row ? { id: row.id, email: row.email, name: row.name, role: row.role, createdAt: row.created_at } : null;
+  if (row) return { id: row.id, email: row.email, name: row.name, role: row.role, createdAt: row.created_at };
+  // If JWT is valid on a fresh serverless container, return the verified identity from the JWT
+  return {
+    id: payload.sub,
+    email: payload.email,
+    name: payload.name,
+    role: payload.role === 'admin' ? 'admin' : 'fan',
+  };
 }
 
 export default async function handler(req, res) {
@@ -563,10 +611,23 @@ export default async function handler(req, res) {
       if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return send(400, { error: 'Valid email is required' });
       if (cleanPass.length < 6) return send(400, { error: 'Password must be at least 6 characters' });
       if (cleanName.length < 2) return send(400, { error: 'Name must be at least 2 characters' });
-      if (db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)) return send(409, { error: 'An account with this email already exists' });
+
+      const cookieUsers = readSignedUsers(req);
+      const existsInDb = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+      const existsInCookie = cookieUsers.some((u) => u.email === cleanEmail);
+      if (existsInDb || existsInCookie) return send(409, { error: 'An account with this email already exists' });
+
       const id = `user-${crypto.randomUUID()}`;
       const now = new Date().toISOString();
-      db.prepare('INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, cleanEmail, hashPassword(cleanPass), cleanName, 'fan', now);
+      const passHash = hashPassword(cleanPass);
+      db.prepare('INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+        id, cleanEmail, passHash, cleanName, 'fan', now
+      );
+
+      // Persist signed credential record across serverless containers
+      const nextCookieUsers = [...cookieUsers, { id, email: cleanEmail, name: cleanName, role: 'fan', hash: passHash, createdAt: now }];
+      writeSignedUsersCookie(res, nextCookieUsers);
+
       const user = { id, email: cleanEmail, name: cleanName, role: 'fan', createdAt: now };
       return send(201, { token: signToken(user), user });
     }
@@ -574,8 +635,21 @@ export default async function handler(req, res) {
     if (pathname === '/api/auth/login' && req.method === 'POST') {
       const { email, password } = await readJsonBody(req);
       const cleanEmail = String(email || '').trim().toLowerCase();
-      const row = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
-      if (!row || !verifyPassword(String(password || ''), row.password_hash)) return send(401, { error: 'Invalid email or password' });
+      const cleanPass = String(password || '');
+      let row = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+
+      // Re-hydrate account from signed HttpOnly cookie if routed to a fresh container
+      if (!row) {
+        const saved = readSignedUsers(req).find((u) => u.email === cleanEmail);
+        if (saved && verifyPassword(cleanPass, saved.hash)) {
+          db.prepare('INSERT OR REPLACE INTO users (id, email, password_hash, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+            saved.id, saved.email, saved.hash, saved.name, 'fan', saved.createdAt || new Date().toISOString()
+          );
+          row = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+        }
+      }
+
+      if (!row || !verifyPassword(cleanPass, row.password_hash)) return send(401, { error: 'Invalid email or password' });
       const user = { id: row.id, email: row.email, name: row.name, role: row.role, createdAt: row.created_at };
       return send(200, { token: signToken(user), user });
     }
