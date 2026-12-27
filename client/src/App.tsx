@@ -163,6 +163,40 @@ export default function App() {
     loadInitialMatchData(activeMatchId);
   }, [user, activeMatchId, loadInitialMatchData]);
 
+  // Live polling fallback when WebSocket isn't available (e.g. Vercel serverless hosting)
+  useEffect(() => {
+    if (!user || wsState === 'connected') return;
+    const poll = window.setInterval(async () => {
+      try {
+        const [allMatches, snapshot, ballsRes, chatRes, lbRes] = await Promise.all([
+          api.getMatches(),
+          api.getMatch(activeMatchId),
+          api.getBalls(activeMatchId, lastSeqRef.current),
+          api.getChat(activeMatchId),
+          api.getLeaderboard(activeMatchId),
+        ]);
+        setMatches(allMatches.matches);
+        setMatch(snapshot);
+        cacheMatchSnapshot(snapshot);
+        if (ballsRes.balls.length > 0) {
+          const newest = ballsRes.balls[ballsRes.balls.length - 1];
+          lastSeqRef.current = Math.max(lastSeqRef.current, newest.seq);
+          setBalls((prev) => {
+            const seen = new Set(prev.map((b) => b.seq));
+            const fresh = ballsRes.balls.filter((b) => !seen.has(b.seq));
+            return fresh.length ? [...prev, ...fresh].slice(-150) : prev;
+          });
+        }
+        setChatMessages(chatRes.messages);
+        setLeaderboard(lbRes.leaderboard);
+        if (userRef.current) loadMyPredictions(activeMatchId);
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 2500);
+    return () => window.clearInterval(poll);
+  }, [user, wsState, activeMatchId, loadMyPredictions]);
+
   useEffect(() => {
     if (user) loadMyPredictions(activeMatchId);
     else setMyPredictions([]);

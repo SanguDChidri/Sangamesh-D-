@@ -1,4 +1,4 @@
-services:
+  services:
   - type: web
     name: krikbuzz-live-api
     env: node
